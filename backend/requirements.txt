@@ -1,7 +1,7 @@
 fastapi
 uvicorn
 pydantic
-google-generativeai
+google-genai>=2.25.0
 python-multipart
 PyPDF2
 python-dotenv

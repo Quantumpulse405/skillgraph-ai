@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 type AnalysisResult = {
   skills: string[];
@@ -9,35 +9,83 @@ type AnalysisResult = {
   roadmap: string[];
 };
 
+const DEFAULT_API_URL = 'http://127.0.0.1:8000/analyze';
+
+function getReadinessBadge(score: number) {
+  if (score >= 80) {
+    return {
+      label: 'Strong match',
+      classes: 'bg-green-100 text-green-900 dark:bg-green-900/40 dark:text-green-200',
+    };
+  }
+  if (score >= 50) {
+    return {
+      label: 'Moderate match',
+      classes: 'bg-yellow-100 text-yellow-900 dark:bg-yellow-900/40 dark:text-yellow-200',
+    };
+  }
+  return {
+    label: 'Needs work',
+    classes: 'bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-200',
+  };
+}
+
 export default function Home() {
   const [file, setFile] = useState<File | null>(null);
   const [jobDescription, setJobDescription] = useState('');
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ file?: boolean; jobDescription?: boolean }>({});
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const jobDescriptionRef = useRef<HTMLTextAreaElement>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files[0]) {
-      setFile(e.target.files[0]);
+    const selected = e.target.files?.[0] ?? null;
+    setFile(selected);
+    if (selected) {
+      setFieldErrors((prev) => ({ ...prev, file: false }));
+      setError(null);
     }
   };
 
-  const handleAnalyze = async () => {
-    if (!file || !jobDescription) {
-      setError('Please provide both a resume (PDF) and a job description.');
+  const handleJobDescriptionChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    const value = e.target.value;
+    setJobDescription(value);
+    if (value.trim()) {
+      setFieldErrors((prev) => ({ ...prev, jobDescription: false }));
+      setError(null);
+    }
+  };
+
+  const handleAnalyze = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+
+    const missingFile = !file;
+    const missingJobDescription = !jobDescription.trim();
+
+    if (missingFile || missingJobDescription) {
+      setFieldErrors({ file: missingFile, jobDescription: missingJobDescription });
+      setError('Please provide both a PDF resume and a job description.');
+      if (missingFile) {
+        fileInputRef.current?.focus();
+      } else {
+        jobDescriptionRef.current?.focus();
+      }
       return;
     }
 
     setLoading(true);
     setError(null);
+    setFieldErrors({});
     setResult(null);
 
     const formData = new FormData();
     formData.append('resume', file);
-    formData.append('job_description', jobDescription);
+    formData.append('job_description', jobDescription.trim());
 
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8000/analyze';
-    console.log(`Sending analysis request to backend at: ${apiUrl}`);
+    const apiUrl = process.env.NEXT_PUBLIC_API_URL || DEFAULT_API_URL;
 
     try {
       const response = await fetch(apiUrl, {
@@ -46,154 +94,194 @@ export default function Home() {
       });
 
       if (!response.ok) {
-        const errData = await response.json().catch(() => ({}));
+        const errData = (await response.json().catch(() => ({}))) as { detail?: string };
         const errorMessage = errData.detail || `Server error: ${response.status} ${response.statusText}`;
-        console.error("API Error Response:", errData);
         throw new Error(errorMessage);
       }
 
       const data: AnalysisResult = await response.json();
       setResult(data);
-      console.log("Analysis successful:", data);
-    } catch (err: any) {
-      console.error("Fetch/Network Error:", err);
-      // Improve the error message for network/CORS issues
-      if (err.message === 'Failed to fetch') {
-        setError('Network error: Could not reach the backend server. Please ensure the FastAPI server is running and accessible.');
+    } catch (err: unknown) {
+      if (err instanceof TypeError && err.message === 'Failed to fetch') {
+        setError(
+          'Network error: Could not reach the backend server. Ensure the FastAPI server is running and accessible.'
+        );
+      } else if (err instanceof Error) {
+        setError(err.message);
       } else {
-        setError(err.message || 'An unexpected error occurred while communicating with the server.');
+        setError('An unexpected error occurred while communicating with the server.');
       }
     } finally {
       setLoading(false);
     }
   };
 
+  const badge = result ? getReadinessBadge(result.readiness_score) : null;
+
   return (
-    <main className="min-h-screen bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
+    <main className="min-h-screen py-12 px-4 sm:px-6 lg:px-8">
       <div className="max-w-3xl mx-auto">
-        <div className="text-center mb-12">
-          <h1 className="text-4xl font-extrabold text-gray-900 tracking-tight sm:text-5xl">
-            Resume Analyzer
+        <header className="text-center mb-10">
+          <h1 className="text-4xl font-extrabold tracking-tight text-gray-900 dark:text-gray-50 sm:text-5xl">
+            SkillGraph AI
           </h1>
-          <p className="mt-4 text-lg text-gray-500">
-            Upload your resume and a job description to see how well you match and get a learning roadmap.
+          <p className="mt-4 text-lg text-gray-600 dark:text-gray-300">
+            Upload your resume and a job description to identify skill gaps and generate a learning roadmap.
           </p>
-        </div>
+        </header>
 
-        <div className="bg-white shadow sm:rounded-lg mb-8">
-          <div className="px-4 py-5 sm:p-6">
-            <div className="space-y-6">
-              <div>
-                <label htmlFor="resume" className="block text-sm font-medium text-gray-700">
-                  Upload Resume (PDF)
-                </label>
-                <div className="mt-1">
-                  <input
-                    type="file"
-                    id="resume"
-                    accept=".pdf"
-                    onChange={handleFileChange}
-                    className="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 border border-gray-300 rounded-md shadow-sm p-2"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label htmlFor="job-description" className="block text-sm font-medium text-gray-700">
-                  Job Description
-                </label>
-                <div className="mt-1">
-                  <textarea
-                    id="job-description"
-                    rows={6}
-                    value={jobDescription}
-                    onChange={(e) => setJobDescription(e.target.value)}
-                    className="shadow-sm focus:ring-blue-500 focus:border-blue-500 block w-full sm:text-sm border-gray-300 rounded-md p-3 border"
-                    placeholder="Paste the job description here..."
-                  />
-                </div>
-              </div>
-
-              {error && (
-                <div className="rounded-md bg-red-50 p-4">
-                  <div className="flex">
-                    <div className="ml-3">
-                      <h3 className="text-sm font-medium text-red-800">{error}</h3>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <button
-                onClick={handleAnalyze}
-                disabled={loading || !file || !jobDescription}
-                className="w-full flex justify-center py-3 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-blue-300 disabled:cursor-not-allowed transition-colors"
+        <section className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-sm rounded-lg mb-8">
+          <form onSubmit={handleAnalyze} noValidate className="px-4 py-5 sm:p-6 space-y-6">
+            <div>
+              <label
+                htmlFor="resume"
+                className="block text-sm font-medium text-gray-800 dark:text-gray-200 mb-1.5"
               >
-                {loading ? 'Analyzing...' : 'Analyze'}
-              </button>
+                Upload Resume (PDF) <span aria-hidden="true" className="text-red-600 dark:text-red-400">*</span>
+              </label>
+              <input
+                ref={fileInputRef}
+                type="file"
+                id="resume"
+                name="resume"
+                accept=".pdf,application/pdf"
+                required
+                aria-required="true"
+                aria-invalid={fieldErrors.file ? 'true' : undefined}
+                aria-describedby="resume-help"
+                onChange={handleFileChange}
+                className="block w-full min-h-12 text-base text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-800 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-800 dark:file:bg-blue-950 dark:file:text-blue-200 hover:file:bg-blue-100 dark:hover:file:bg-blue-900 border border-gray-500 dark:border-gray-400 rounded-md p-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              />
+              <p id="resume-help" className="mt-1.5 text-xs text-gray-600 dark:text-gray-400">
+                Select a text-based PDF resume file.
+              </p>
             </div>
-          </div>
-        </div>
 
-        {result && (
-          <div className="bg-white shadow sm:rounded-lg overflow-hidden">
-            <div className="px-4 py-5 sm:px-6 bg-blue-50 border-b border-gray-200 flex justify-between items-center">
-              <h3 className="text-lg leading-6 font-medium text-gray-900">Analysis Results</h3>
-              <div className="flex items-center">
-                <span className="text-sm text-gray-500 mr-2">Readiness Score:</span>
-                <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-medium ${
-                  result.readiness_score >= 80 ? 'bg-green-100 text-green-800' :
-                  result.readiness_score >= 50 ? 'bg-yellow-100 text-yellow-800' :
-                  'bg-red-100 text-red-800'
-                }`}>
-                  {result.readiness_score}%
+            <div>
+              <label
+                htmlFor="job-description"
+                className="block text-sm font-medium text-gray-800 dark:text-gray-200 mb-1.5"
+              >
+                Job Description <span aria-hidden="true" className="text-red-600 dark:text-red-400">*</span>
+              </label>
+              <textarea
+                ref={jobDescriptionRef}
+                id="job-description"
+                name="job_description"
+                rows={6}
+                required
+                aria-required="true"
+                aria-invalid={fieldErrors.jobDescription ? 'true' : undefined}
+                value={jobDescription}
+                onChange={handleJobDescriptionChange}
+                className="block w-full text-base text-gray-900 dark:text-gray-100 bg-white dark:bg-gray-800 placeholder:text-gray-500 dark:placeholder:text-gray-400 border border-gray-500 dark:border-gray-400 rounded-md p-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                placeholder="Paste the job description here..."
+              />
+            </div>
+
+            {error && (
+              <div
+                role="alert"
+                aria-live="polite"
+                className="rounded-md bg-red-50 dark:bg-red-950/60 border border-red-300 dark:border-red-700 p-4"
+              >
+                <p className="text-sm font-medium text-red-900 dark:text-red-200">
+                  <span aria-hidden="true">Error: </span>
+                  {error}
+                </p>
+              </div>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full min-h-12 flex justify-center items-center py-3 px-4 border border-transparent rounded-md shadow-sm text-sm font-semibold text-white bg-blue-700 hover:bg-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:bg-blue-400 disabled:cursor-not-allowed transition-colors"
+            >
+              {loading ? 'Analyzing...' : 'Analyze Resume'}
+            </button>
+          </form>
+        </section>
+
+        {result && badge && (
+          <section
+            aria-live="polite"
+            className="bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 shadow-sm rounded-lg overflow-hidden"
+          >
+            <div className="px-4 py-5 sm:px-6 bg-blue-50 dark:bg-blue-950/40 border-b border-gray-200 dark:border-gray-700 flex flex-wrap gap-3 justify-between items-center">
+              <h2 className="text-lg leading-6 font-semibold text-gray-900 dark:text-gray-50">
+                Analysis Results
+              </h2>
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-gray-700 dark:text-gray-300">Readiness Score:</span>
+                <span className={`inline-flex items-center px-3 py-1 rounded-full text-sm font-semibold ${badge.classes}`}>
+                  {result.readiness_score}% ({badge.label})
                 </span>
               </div>
             </div>
-            <div className="border-t border-gray-200 px-4 py-5 sm:p-0">
-              <dl className="sm:divide-y sm:divide-gray-200">
+            <div className="px-4 py-5 sm:p-0">
+              <dl className="divide-y divide-gray-200 dark:divide-gray-700">
                 <div className="py-4 sm:py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
-                  <dt className="text-sm font-medium text-gray-500">Skills Found</dt>
-                  <dd className="mt-1 text-sm text-gray-900 sm:mt-0 sm:col-span-2">
+                  <dt className="text-sm font-medium text-gray-700 dark:text-gray-300">Skills Found</dt>
+                  <dd className="mt-1 text-sm text-gray-900 dark:text-gray-100 sm:mt-0 sm:col-span-2">
                     <div className="flex flex-wrap gap-2">
-                      {result.skills.length > 0 ? result.skills.map((skill, index) => (
-                        <span key={index} className="inline-flex items-center px-2.5 py-0.5 rounded-md text-sm font-medium bg-green-100 text-green-800">
-                          {skill}
-                        </span>
-                      )) : "None identified"}
+                      {result.skills.length > 0 ? (
+                        result.skills.map((skill, index) => (
+                          <span
+                            key={`${skill}-${index}`}
+                            className="inline-flex items-center px-2.5 py-0.5 rounded-md text-sm font-medium bg-green-100 text-green-900 dark:bg-green-900/40 dark:text-green-200"
+                          >
+                            {skill}
+                          </span>
+                        ))
+                      ) : (
+                        <span>None identified</span>
+                      )}
                     </div>
                   </dd>
                 </div>
                 <div className="py-4 sm:py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
-                  <dt className="text-sm font-medium text-gray-500">Missing Skills</dt>
-                  <dd className="mt-1 text-sm text-gray-900 sm:mt-0 sm:col-span-2">
+                  <dt className="text-sm font-medium text-gray-700 dark:text-gray-300">Missing Skills</dt>
+                  <dd className="mt-1 text-sm text-gray-900 dark:text-gray-100 sm:mt-0 sm:col-span-2">
                     <div className="flex flex-wrap gap-2">
-                      {result.missing_skills.length > 0 ? result.missing_skills.map((skill, index) => (
-                        <span key={index} className="inline-flex items-center px-2.5 py-0.5 rounded-md text-sm font-medium bg-red-100 text-red-800">
-                          {skill}
-                        </span>
-                      )) : "None identified"}
+                      {result.missing_skills.length > 0 ? (
+                        result.missing_skills.map((skill, index) => (
+                          <span
+                            key={`${skill}-${index}`}
+                            className="inline-flex items-center px-2.5 py-0.5 rounded-md text-sm font-medium bg-red-100 text-red-900 dark:bg-red-900/40 dark:text-red-200"
+                          >
+                            {skill}
+                          </span>
+                        ))
+                      ) : (
+                        <span>None identified</span>
+                      )}
                     </div>
                   </dd>
                 </div>
                 <div className="py-4 sm:py-5 sm:grid sm:grid-cols-3 sm:gap-4 sm:px-6">
-                  <dt className="text-sm font-medium text-gray-500">Learning Roadmap</dt>
-                  <dd className="mt-1 text-sm text-gray-900 sm:mt-0 sm:col-span-2">
-                    <ul className="border border-gray-200 rounded-md divide-y divide-gray-200">
-                      {result.roadmap.length > 0 ? result.roadmap.map((step, index) => (
-                        <li key={index} className="pl-3 pr-4 py-3 flex items-center justify-between text-sm">
-                          <div className="w-0 flex-1 flex items-center">
-                            <span className="flex-shrink-0 h-5 w-5 text-blue-500 flex items-center justify-center font-bold">{index + 1}.</span>
-                            <span className="ml-2 flex-1 w-0">{step}</span>
-                          </div>
+                  <dt className="text-sm font-medium text-gray-700 dark:text-gray-300">Learning Roadmap</dt>
+                  <dd className="mt-1 text-sm text-gray-900 dark:text-gray-100 sm:mt-0 sm:col-span-2">
+                    <ol className="border border-gray-200 dark:border-gray-700 rounded-md divide-y divide-gray-200 dark:divide-gray-700">
+                      {result.roadmap.length > 0 ? (
+                        result.roadmap.map((step, index) => (
+                          <li key={index} className="px-4 py-3 flex items-start gap-2 text-sm">
+                            <span className="shrink-0 font-bold text-blue-700 dark:text-blue-400">
+                              {index + 1}.
+                            </span>
+                            <span>{step}</span>
+                          </li>
+                        ))
+                      ) : (
+                        <li className="px-4 py-3 text-sm text-gray-600 dark:text-gray-400">
+                          No steps suggested
                         </li>
-                      )) : <li className="pl-3 pr-4 py-3 text-sm text-gray-500">No steps suggested</li>}
-                    </ul>
+                      )}
+                    </ol>
                   </dd>
                 </div>
               </dl>
             </div>
-          </div>
+          </section>
         )}
       </div>
     </main>
